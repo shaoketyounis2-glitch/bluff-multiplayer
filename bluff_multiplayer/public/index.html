@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BLUFF — Multiplayer</title><link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="shell">
+    <header><div class="brand-mark">♠</div><div><h1>BLUFF</h1><p>Vem vågar du lita på?</p></div><span class="live">● LIVE</span></header>
+    <section id="home" class="panel">
+      <div class="eyebrow">MULTIPLAYER · 2–6 SPELARE</div><h2>Samla vännerna.</h2><p class="muted">Skapa ett privat rum eller gå med via en rumskod.</p>
+      <label>Ditt namn</label><input id="name" maxlength="18" placeholder="Skriv ditt namn">
+      <button id="create" class="primary">Skapa spelrum</button>
+      <div class="or">ELLER GÅ MED I ETT RUM</div>
+      <label>Rumskod</label><input id="code" maxlength="6" placeholder="T.EX. A1B2C3">
+      <button id="join" class="secondary">Gå med i rum</button>
+      <p id="error" class="error"></p>
+    </section>
+    <section id="lobby" class="panel hidden">
+      <div class="eyebrow">DITT SPELRUM</div><h2>Invänta spelare</h2>
+      <div class="invite"><div><small>RUMSKOD</small><strong id="roomCode"></strong></div><button id="copy" class="secondary small">Kopiera länk</button></div>
+      <p class="muted">Skicka länken till dina vänner. De skriver sitt namn och går med.</p>
+      <div id="lobbyPlayers" class="players"></div>
+      <button id="start" class="primary">Starta spelet</button><p class="hint">Endast den som skapade rummet kan starta.</p>
+    </section>
+    <section id="game" class="panel hidden">
+      <div class="game-top"><div><div class="eyebrow">SPELAR NU</div><h2 id="turnText">Din tur</h2></div><div class="rankbox"><small>RANK</small><strong id="rank">2</strong></div></div>
+      <div id="players" class="players"></div>
+      <div class="table-area"><div class="pile"><span id="pileCount">0</span><small>KORT I HÖGEN</small></div><p id="lastPlay">Ingen har lagt kort ännu.</p><p id="message" class="message"></p></div>
+      <div class="hand-head"><strong>Dina kort</strong><span id="handCount"></span></div>
+      <div id="hand" class="hand"></div>
+      <div class="actions"><button id="play" class="primary">Lägg valda kort</button><button id="pass" class="secondary">Ingen synar – fortsätt</button><button id="challenge" class="danger">Syna bluff!</button></div>
+      <p class="hint">Markera ett eller flera kort. Du kan lägga vilka kort du vill – men de andra kan syna dig.</p>
+    </section>
+    <section id="finished" class="panel hidden"><div class="eyebrow">SPELET ÄR KLART</div><h2 id="winner"></h2><p class="muted">Bra spelat!</p><button class="primary" onclick="location.href='/'">Till startsidan</button></section>
+    <footer>BLUFF <span>·</span> Ess högst · 2 lägst</footer>
+  </main>
+  <script src="/socket.io/socket.io.js"></script><script src="app.js"></script>
+</body></html>

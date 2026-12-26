@@ -1,0 +1,157 @@
+const express = require("express");
+const http = require("http");
+const { Server } = require("socket.io");
+const crypto = require("crypto");
+const path = require("path");
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+const PORT = process.env.PORT || 3000;
+app.use(express.static(path.join(__dirname, "public")));
+
+const rooms = new Map();
+const ranks = ["2","3","4","5","6","7","8","9","10","J","Q","K","A"];
+
+function shuffledDeck() {
+  const suits = ["♠","♥","♦","♣"];
+  const deck = [];
+  for (const rank of ranks) for (const suit of suits) deck.push({rank, suit});
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+function roomCode() { return crypto.randomBytes(3).toString("hex").toUpperCase(); }
+function publicState(room, viewerId) {
+  return {
+    code: room.code,
+    status: room.status,
+    players: room.players.map(p => ({
+      id: p.id, name: p.name, cardCount: p.hand.length,
+      isYou: p.id === viewerId
+    })),
+    hand: room.players.find(p => p.id === viewerId)?.hand || [],
+    turn: room.players[room.turn]?.id || null,
+    turnName: room.players[room.turn]?.name || "",
+    rank: ranks[room.rankIndex],
+    pileCount: room.pile.length,
+    lastPlay: room.lastPlay,
+    message: room.message,
+    winner: room.winner
+  };
+}
+function emitRoom(room) {
+  for (const p of room.players) io.to(p.id).emit("state", publicState(room, p.id));
+}
+function current(room, socket) {
+  return room.players[room.turn]?.id === socket.id;
+}
+function nextTurn(room) {
+  if (!room.players.length) return;
+  room.turn = (room.turn + 1) % room.players.length;
+  room.rankIndex = (room.rankIndex + 1) % ranks.length;
+}
+function removePlayer(room, id) {
+  const index = room.players.findIndex(p => p.id === id);
+  if (index < 0) return;
+  room.players.splice(index, 1);
+  if (room.players.length < 2 && room.status === "playing") {
+    room.status = "lobby";
+    room.message = "Spelet pausades eftersom det behövs minst två spelare.";
+    room.pile = [];
+    room.lastPlay = null;
+  } else if (index < room.turn) room.turn--;
+  else if (index === room.turn && room.players.length) room.turn %= room.players.length;
+  emitRoom(room);
+}
+
+io.on("connection", socket => {
+  socket.on("createRoom", ({name}) => {
+    const clean = String(name || "").trim().slice(0, 18);
+    if (!clean) return socket.emit("errorMessage", "Skriv ett namn först.");
+    let code; do { code = roomCode(); } while (rooms.has(code));
+    const room = {code, players:[{id:socket.id,name:clean,hand:[]}], status:"lobby",
+      turn:0, rankIndex:0, pile:[], lastPlay:null, message:"Väntar på spelare…", winner:null};
+    rooms.set(code, room); socket.join(code); socket.data.room = code;
+    emitRoom(room);
+  });
+  socket.on("joinRoom", ({code,name}) => {
+    const clean = String(name || "").trim().slice(0,18);
+    const room = rooms.get(String(code || "").toUpperCase());
+    if (!clean) return socket.emit("errorMessage","Skriv ett namn först.");
+    if (!room) return socket.emit("errorMessage","Rummet hittades inte.");
+    if (room.status !== "lobby") return socket.emit("errorMessage","Spelet har redan startat.");
+    if (room.players.length >= 6) return socket.emit("errorMessage","Rummet är fullt (max 6 spelare).");
+    room.players.push({id:socket.id,name:clean,hand:[]});
+    socket.join(room.code); socket.data.room = room.code;
+    room.message = `${clean} gick med i rummet.`;
+    emitRoom(room);
+  });
+  socket.on("startGame", () => {
+    const room = rooms.get(socket.data.room);
+    if (!room || room.players[0]?.id !== socket.id || room.status !== "lobby") return;
+    if (room.players.length < 2) return socket.emit("errorMessage","Minst två spelare behövs.");
+    const deck = shuffledDeck();
+    room.players.forEach(p => p.hand = []);
+    deck.forEach((card,i) => room.players[i % room.players.length].hand.push(card));
+    room.status = "playing"; room.turn = 0; room.rankIndex = 0;
+    room.pile = []; room.lastPlay = null; room.winner = null;
+    room.message = "Spelet har börjat! Turordningen börjar med 2:or.";
+    emitRoom(room);
+  });
+  socket.on("playCards", ({cards}) => {
+    const room = rooms.get(socket.data.room);
+    if (!room || room.status !== "playing" || !current(room,socket) || room.lastPlay) return;
+    const player = room.players[room.turn];
+    if (!Array.isArray(cards) || !cards.length || cards.length > player.hand.length) return;
+    const indexes = [...new Set(cards.map(Number))].filter(i => Number.isInteger(i) && i >= 0 && i < player.hand.length);
+    if (indexes.length !== cards.length) return;
+    const selected = indexes.map(i => player.hand[i]);
+    indexes.sort((a,b)=>b-a).forEach(i => player.hand.splice(i,1));
+    room.pile.push(...selected);
+    room.lastPlay = {playerId:socket.id, playerName:player.name, count:selected.length,
+      claimedRank:ranks[room.rankIndex], cards:selected, canChallenge:true};
+    room.message = `${player.name} lade ${selected.length} kort och säger ${ranks[room.rankIndex]}.`;
+    emitRoom(room);
+  });
+  socket.on("challenge", () => {
+    const room = rooms.get(socket.data.room);
+    if (!room || room.status !== "playing" || !room.lastPlay || current(room,socket)) return;
+    const play = room.lastPlay;
+    const liar = play.cards.some(c => c.rank !== play.claimedRank);
+    const target = room.players.find(p => p.id === play.playerId);
+    const challenger = room.players.find(p => p.id === socket.id);
+    if (!target || !challenger) return;
+    const taker = liar ? target : challenger;
+    taker.hand.push(...room.pile);
+    room.message = liar
+      ? `${challenger.name} synade rätt! ${target.name} bluffade och tar högen.`
+      : `${challenger.name} synade fel! ${target.name} talade sanning och ${challenger.name} tar högen.`;
+    room.lastPlay = null; room.pile = [];
+    room.turn = room.players.findIndex(p => p.id === taker.id);
+    room.rankIndex = (room.rankIndex + 1) % ranks.length;
+    const winner = room.players.find(p => p.hand.length === 0);
+    if (winner) { room.status="finished"; room.winner=winner.name; room.message += ` ${winner.name} vinner!`; }
+    emitRoom(room);
+  });
+  socket.on("passChallenge", () => {
+    const room = rooms.get(socket.data.room);
+    if (!room || room.status !== "playing" || !room.lastPlay || !current(room,socket)) return;
+    room.lastPlay = null;
+    nextTurn(room);
+    room.message = "Ingen synade. Nästa spelare är på tur.";
+    const winner = room.players.find(p => p.hand.length === 0);
+    if (winner) { room.status="finished"; room.winner=winner.name; room.message = `${winner.name} vinner!`; }
+    emitRoom(room);
+  });
+  socket.on("disconnect", () => {
+    const code = socket.data.room, room = rooms.get(code);
+    if (!room) return;
+    removePlayer(room, socket.id);
+    if (!room.players.length) rooms.delete(code);
+  });
+});
+
+server.listen(PORT, () => console.log(`Bluff körs på port ${PORT}`));
