@@ -194,7 +194,8 @@ io.on("connection", socket => {
 
     room.lastPlay = null;
     room.pile = [];
-    room.specialAceMode = false;
+    // Keep Ace mode after a truthful challenge; reset it only when a bluff is exposed.
+    if (liar) room.specialAceMode = false;
 
     const eliminated = room.players.filter(p => p.id !== taker.id && p.hand.length === 0);
     notifyEliminated(eliminated);
